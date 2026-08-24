@@ -59,8 +59,9 @@ local CATEGORIES   = {
     prefix    = "DimSelect_",
     sequences = { 2800, 2801, 2802, 2803, 2804, 2805, 2806, 2807 },
     targets   = {
-      "Sequence 5455", "Sequence 5456", "Sequence 5457", "Sequence 5458", "Sequence 5459", "Sequence 5460",
-      "Sequence 5461", "Sequence 5462",
+      "Sequence 5455 + 5463", "Sequence 5456 + 5464", "Sequence 5457 + 5465", "Sequence 5458 + 5466",
+      "Sequence 5459 + 5467", "Sequence 5460 + 5468",
+      "Sequence 5461 + 5469", "Sequence 5462 + 5470",
     },
   },
   {
