@@ -780,15 +780,48 @@ local function main()
         writeMacro(COLORDISP(r, i), string.format("D_C%d_%02d", r, i),
           { string.format('Go+ Sequence %d', SEQ(r, i)) })
       end
+      -- WICHTIG: Diese Dispatch-Makros werden vom RECALL gerufen und
+      -- duerfen die Farben der Reihe NICHT ausschalten. Genau das war der
+      -- Fehler: D_G1_1 rief "Macro 6840" (GradOff1), und GradOff1 beginnt
+      -- mit "Off Sequence 5005 Thru 5022" - es loeschte also die Farbe,
+      -- die der Recall eine Zeile vorher gesetzt hatte. Ergebnis: alles aus.
+      --
+      -- Die Recall-Variante setzt nur den GRAD. Dass die Farben ausgehen,
+      -- erledigt das Tag-System von selbst (gleiche Color Group).
       for mode = 1, 3 do
-        local target = (mode == 1 and 6840) or (mode == 2 and 6860) or 6870
-        writeMacro(GRADDISP(r, mode), string.format("D_G%d_%d", r, mode),
-          { string.format('Macro %d', target + r - 1) })
+        local body
+        if mode == 1 then
+          body = {
+            string.format('Off Sequence %d', GRADSEQ(r)),
+            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r),
+          }
+        elseif mode == 2 then
+          body = {
+            string.format('Assign Preset 4.35 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r)),
+            string.format('Go+ Sequence %d', GRADSEQ(r)),
+            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "GRAD"', LNAME, r),
+          }
+        else
+          body = {
+            string.format('Assign Preset 21.108 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r)),
+            string.format('Go+ Sequence %d', GRADSEQ(r)),
+            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "PHAS"', LNAME, r),
+          }
+        end
+        body[#body + 1] = string.format('SetUserVariable "RowG%d" "%d"', r, mode)
+        body[#body + 1] = string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, mode))
+        writeMacro(GRADDISP(r, mode), string.format("D_G%d_%d", r, mode), body)
       end
+      -- Rainbow: an = RGB-Sequenz an (die Farben der Reihe gehen durch das
+      -- Tag von selbst aus), aus = RGB-Sequenz aus.
       writeMacro(RBDISP(r, false), string.format("D_B%d_off", r),
-        { string.format('Off Sequence %d', RBSEQ(r)) })
+        { string.format('Off Sequence %d', RBSEQ(r)),
+          string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, false)),
+          string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r) })
       writeMacro(RBDISP(r, true), string.format("D_B%d_on", r),
-        { string.format('Go+ Sequence %d', RBSEQ(r)) })
+        { string.format('Go+ Sequence %d', RBSEQ(r)),
+          string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, true)),
+          string.format('Set Layout "%s"."GradR%d" Property CustomTextText "RB"', LNAME, r) })
     end
     log("5.16 Dispatch-Makros: Farbe 7020-%d (%d), Grad 7140-%d (%d), Rainbow 7170-%d (%d)",
       7019 + ROWS * #COLORS, ROWS * #COLORS, 7139 + ROWS * 3, ROWS * 3, 7169 + ROWS * 2, ROWS * 2)
