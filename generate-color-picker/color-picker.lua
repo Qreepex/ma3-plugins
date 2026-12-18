@@ -40,7 +40,7 @@
        A) "SelR<n>" heisst "SelRow_<n>". Abschnitt 10a: das Selector-
           Plugin schreibt per Elementname auf SelRow_<n> und GradR<n>.
        B) EIN GradR<n>-Button je Reihe (Geometrie 17 Elemente/Reihe)
-          statt drei. Der Button ruft `Macro $GMode<n>`.
+          statt drei. Der Button macht direkt `Go+ Sequence <Gradient der Reihe>`.
        C) Settings ohne "$Act" als Zeilenindex (Durchlauf-Problem) und
           ohne 152 Tabellenmakros. Stattdessen $M1..$M8 mit Makronummern,
           und die 112 Farb-Sprungtabellen bleiben Einzeiler (siehe oben).
@@ -168,12 +168,13 @@ local function GRADMAT(r) return 234 + r end
 -- zerstoert hat.
 local GRAD_STEP1, GRAD_STEP2, GRAD_RESULT = 30, 31, 32
 
--- Wellenformen. Alle vier setzen Preset 21.110-113 in die Gradient-Sequenz.
--- Im Layout ist das EIN Button (FormChase), der ein GOTO-MENUE oeffnet:
--- Sequence 2370 mit 4 Cues (Sin/Lin/Chase/Ramp). Ein Cue-Klick setzt die
--- Form UND springt zurueck, damit das Menue nicht stehen bleibt.
-local FORM_PRESETS                        = { 110, 111, 112, 113 }
-local FORM_NAMES                          = { "Sin", "Lin", "Chase", "Ramp" }
+-- Wellenformen. Die Form sitzt im PhaserRecipe von Preset 4.32 und wird
+-- ueber SHAPE gesetzt (Syntax aus dem MA-Forum, live verifiziert):
+--   Assign Shape <n> At Preset 4.32.1 Property "Shape"
+-- Shape-Pool live geprueft: 1=Sine, 2=Linear, 3=Ramp Up, 7=Chase.
+local FORM_SHAPES                         = { { "Sin", 1 }, { "Lin", 2 }, { "Chase", 7 }, { "Ramp", 3 } }
+-- Der Form-Button im Layout oeffnet ein GOTO-MENUE auf Sequence 2370.
+local CHASE_SEQ                           = 2370
 local CHASE_SEQ                           = 2370
 
 -- Toggle-Makros fuer XGroup und XWings (global, wirken auf alle Reihen).
@@ -583,8 +584,10 @@ local function main()
               if old:find(cmarker, 1, true) then
                 cueOk = cueOk + 1
               else
+                -- Die SEQUENZNUMMER speichern, nicht eine Makronummer.
+                -- Der Recall ruft spaeter direkt 'Go+ Sequence $var'.
                 local new = string.format('%s ; SetUserVariable "RowC%d" "%d"',
-                  old, r, COLORDISP(r, i))
+                  old, r, sn)
                 local okS = pcall(function() part:Set('COMMAND', new) end)
                 local okB, backRaw = pcall(function() return part:Get('COMMAND') end)
                 local back = (okB and toStr(backRaw)) or ""
@@ -656,8 +659,8 @@ local function main()
             if old:find(cmarker, 1, true) then
               rbOk = rbOk + 1
             else
-              local add = string.format('SetUserVariable "RowCt%d" "%d"',
-                r, RBDISP(r, true))
+              -- Sequenznummer des RGB-Slots (= Rainbow), keine Makronummer
+              local add = string.format('SetUserVariable "RowCt%d" "%d"', r, sn)
               local new = (old ~= "") and (old .. " ; " .. add) or add
               local okS = pcall(function() part:Set('COMMAND', new) end)
               local okB, backRaw = pcall(function() return part:Get('COMMAND') end)
@@ -693,13 +696,14 @@ local function main()
     log("5.7 Slot-Buttons 6670-6677: 8 x 1 Zeile")
 
     -- 5.8 Slot Recall 6920-6927
-    --     Alle drei Zustaende per Makronummer (einziger belegter Mechanismus).
+    --     Farbe und Rainbow sind SEQUENZNUMMERN -> direkt "Go+ Sequence $var".
+    --     Nur der Grad braucht noch eine Makronummer (6840/6860/6870).
     for n = 1, 8 do
       local lines = {}
       for r = 1, ROWS do
-        lines[#lines + 1] = string.format('Macro $I%d_R%d', n, r)
+        lines[#lines + 1] = string.format('Go+ Sequence $I%d_R%d', n, r)
         lines[#lines + 1] = string.format('Macro $G%d_R%d', n, r)
-        lines[#lines + 1] = string.format('Macro $B%d_R%d', n, r)
+        lines[#lines + 1] = string.format('Go+ Sequence $B%d_R%d', n, r)
       end
       writeMacro(6920 + n - 1, "Slot " .. n .. " Recall", lines)
     end
@@ -721,49 +725,62 @@ local function main()
     end
     log("5.8/5.9 Settings: Recall 6920-6927 (24 Zeilen), Store 6928-6935 (26 Zeilen)")
 
-    -- 5.10 Modus global
+    -- 5.10 Modus global: STATIC / PHASER / OFF
+    --
+    -- Diese drei Buttons machen NUR eines: den Speed in den 6 Gradient-
+    -- MAtricks setzen (Bens Vorgabe). Kein Go, kein Off, keine Recipe-
+    -- Aenderung.
+    --   STATIC -> SpeedfromX/ToX = 0                    (Verlauf steht)
+    --   PHASER -> SpeedfromX/ToX = None + Speedmaster   (Master 3.8 gibt Speed)
+    --   OFF    -> SpeedfromX/ToX = 0 + Master leer
+    --
+    -- WICHTIG: der Speedmaster greift NUR, wenn SpeedfromX auf "None" steht.
+    -- Mit einem festen Wert (auch 0) blockiert das den Master - live geprueft.
     do
-      local sets = { { 6700, 6860, "Mode Static" }, { 6701, 6870, "Mode Phaser" }, { 6702, 6840, "Grad Off" } }
-      for _, s in ipairs(sets) do
-        local lines = {}
-        for r = 1, ROWS do
-          lines[#lines + 1] = string.format('SetUserVariable "GMode%d" "%d"', r, s[2] + r - 1)
-        end
-        writeMacro(s[1], s[3], lines)
+      local lines = {}
+      for r = 1, ROWS do
+        lines[#lines + 1] = string.format('Set MAtricks %d "Speedmasteroverride" ""', GRADMAT(r))
+        lines[#lines + 1] = string.format('Set MAtricks %d "SpeedfromX" "0"', GRADMAT(r))
+        lines[#lines + 1] = string.format('Set MAtricks %d "SpeedtoX" "0"', GRADMAT(r))
       end
-      log("5.10 Modus 6700-6702: GMode1..GMode%d", ROWS)
-    end
+      writeMacro(6700, "Mode Static", lines)
 
-    -- 5.11 Form global
+      lines = {}
+      for r = 1, ROWS do
+        -- REIHENFOLGE WICHTIG: erst den Master, dann SpeedfromX auf None.
+        -- Andersherum ueberschreibt der Master die None-Einstellung wieder
+        -- (live geprueft: F sprang auf 60 zurueck).
+        lines[#lines + 1] = string.format('Set MAtricks %d "Speedmasteroverride" "Color Speed"', GRADMAT(r))
+        lines[#lines + 1] = string.format('Set MAtricks %d "SpeedfromX" "None"', GRADMAT(r))
+        lines[#lines + 1] = string.format('Set MAtricks %d "SpeedtoX" "None"', GRADMAT(r))
+      end
+      writeMacro(6701, "Mode Phaser", lines)
+    end
     -- EIN Button (FormChase) oeffnet ein GOTO-MENUE auf Sequence 2370.
     -- Vier Cues: Sin / Lin / Chase / Ramp.
     --
-    -- WICHTIG: die Form kommt in eine ZWEITE Recipe-Zelle (Part 0.2), nicht
-    -- in die erste. `Assign Preset 21.x At ... Part 0.*` ERSETZT die Zelle,
-    -- und damit war der Farbverlauf (Preset 4.32) weg - genau der Fehler,
-    -- den Ben gemeldet hat. Mit Part 0.2 stehen beide nebeneinander:
-    --   Zelle 1: [<Gruppe>/32 'Gradient']        <- Farbe, bleibt
-    --   Zelle 2: [110 'Color Phaser Sin']        <- Form
+    -- Die Form wird NICHT in die Gradient-Sequenz geschrieben, sondern in
+    -- das PhaserRecipe von Preset 4.32 (Bens Plan). Syntax aus dem MA-Forum,
+    -- live verifiziert:  Assign Shape <n> At Preset 4.32.1 Property "Shape"
+    -- Damit gilt die Form fuer ALLE Reihen gleichzeitig, und die
+    -- Gradient-Sequenz behaelt ihre EINE Farbzelle - kein zweiter Part mehr.
     do
       Cmd(string.format('Delete Sequence %d Cue Thru /nc', CHASE_SEQ)); Y()
-      for k, presetNo in ipairs(FORM_PRESETS) do
-        local fname = FORM_NAMES[k]
+      for k, form in ipairs(FORM_SHAPES) do
+        local fname, shapeNo = form[1], form[2]
         Cmd(string.format('Store Sequence %d Cue %d /nc', CHASE_SEQ, k)); Y()
         Cmd(string.format('Label Sequence %d Cue %d "%s" /nc', CHASE_SEQ, k, fname))
-        -- Part 0.2 = zweite Zelle. Die Farbzelle in 0.1 bleibt unberuehrt.
-        local parts = {}
-        for r = 1, ROWS do
-          parts[#parts + 1] = string.format(
-            'Assign Preset 21.%d At Sequence %d Cue 1 Part 0.2', presetNo, GRADSEQ(r))
-        end
+        -- Shape ins PhaserRecipe von 4.32 setzen. Mehr nicht.
+        local cmd = string.format('Assign Shape %d At Preset 4.%d.1 Property "Shape"',
+          shapeNo, GRAD_RESULT)
         Cmd(string.format('Set Sequence %d Cue %d Property "command" "%s"',
-          CHASE_SEQ, k, table.concat(parts, "; ")))
+          CHASE_SEQ, k, cmd))
         Y()
       end
       Cmd(string.format('Label Sequence %d "FormChase" /nc', CHASE_SEQ))
 
       writeMacro(6802, "Form Chase", { string.format('Goto Sequence %d Cue 1', CHASE_SEQ) })
-      log("5.11 Form: Goto-Menue Seq %d, Form in Part 0.2 (Farbzelle bleibt)", CHASE_SEQ)
+      log("5.11 Form: Goto-Menue Seq %d, Shape geht nach Preset 4.%d.1", CHASE_SEQ, GRAD_RESULT)
     end
 
     -- 5.11a2 Gradient-Sequenzen auf das Verlauf-Preset 4.32 zeigen lassen.
@@ -857,47 +874,76 @@ local function main()
 
     -- 5.12 Grad je Reihe 6840-6877
     --
-    -- Es gibt nur EINE Gradient-Sequenz je Reihe (GRADSEQ). Der Unterschied
-    -- zwischen statisch und Phaser ist der Inhalt der Cue-Recipe:
-    --   statisch: Preset 4.35 (Gradient)        -> Verlauf steht still
-    --   Phaser:   Preset 21.108 / 21.109        -> Verlauf laeuft
-    -- Live geprueft an Seq 11: Recipe trägt 'Gradient' und MAtricks 235
-    -- (Grad Phaser R1). Deshalb wird fuer den Phaser die Recipe umgestellt.
-    local function gradMacro(no, name, r, mode, text)
-      local lines = {
-        -- Farben der Reihe aus (normal + RGB/Rainbow, weil im Block enthalten)
-        string.format('Off Sequence %d Thru %d', 5005 + BASE[r], BLOCK_END(r)),
-      }
-      if mode == 1 then     -- off
-        lines[#lines + 1] = string.format('Off Sequence %d', GRADSEQ(r))
-      elseif mode == 2 then -- statisch
-        lines[#lines + 1] = string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.*', GRAD_RESULT, GRADSEQ(r))
-        lines[#lines + 1] = string.format('Go+ Sequence %d', GRADSEQ(r))
-      else -- Phaser
-        lines[#lines + 1] = string.format('Assign Preset 21.108 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r))
-        lines[#lines + 1] = string.format('Go+ Sequence %d', GRADSEQ(r))
+    -- Es gibt nur EINE Gradient-Sequenz je Reihe (GRADSEQ).
+    --
+    -- Der Aufbau des Cues ist IMMER gleich (zwei Zellen):
+    --   Zelle 1 (Part 0.1): [<Gruppe>/32 'Gradient']  mit MAtricks
+    --   Zelle 2 (Part 0.2): [<Gruppe>/21.1xx 'Color Phaser ...']  ohne MAtricks
+    --
+    -- Der Unterschied zwischen statisch und Phaser ist NUR die SPEED im
+    -- MAtricks: 0 = Verlauf steht, 60 = Verlauf laeuft. Die MAtricks bleiben
+    -- in Zelle 1 und werden von der Form-Zelle NICHT ueberschrieben.
+    --
+    -- FALSCH war: `Assign Preset 21.108 ... Part 0.*` im Phaser-Modus. Das
+    -- ueberschreibt die Farbzelle und der Verlauf ist weg (Bens Fehler:
+    -- "einfach stuck in einem gruenen Ton").
+    -- 5.12 Gradient-Buttons: die Sequenz SELBST liegt im Layout.
+    --
+    -- Ben: "In die Reihen fuer Phaser/Gradient kann wirklich einfach die
+    -- Sequenz selber direkt, da muss kein Makro hin. Es ist nicht wichtig,
+    -- dass der Text aktualisiert wird. Gib den Gradient Sequenzen die
+    -- Appearance 5005 und dem Cue darin 5023."
+    --
+    --   Sequence 11..16  APPEARANCE = 5005  (No Color)
+    --   Cue 1 Part 1     APPEARANCE = 5023  (No Color Active)
+    --
+    -- Damit zeigt der Button automatisch aktiv/inaktiv, ohne Makro und
+    -- ohne CustomText. PREFERCUEAPPEARANCE muss dafuer true sein.
+    do
+      local SP, okP = pcall(function() return DataPool().Sequences end)
+      for r = 1, ROWS do
+        local gs = GRADSEQ(r)
+        Cmd(string.format('Assign Appearance 5005 At Sequence %d', gs)); Y()
+        -- Cue-Appearance: Adresse ist "Part 0" OHNE Punkt-Suffix.
+        -- Mit ".0.1" oder "Part 1" kommt sie nicht an (live geprueft).
+        Cmd(string.format('Assign Appearance 5023 At Sequence %d Cue 1 Part 0', gs)); Y()
+        -- Cue-Appearance soll gewinnen (dann springt der Button auf Active)
+        pcall(function() SP[gs]:Set('PREFERCUEAPPEARANCE', true) end)
       end
-      lines[#lines + 1] = string.format('Set Layout "%s"."GradR%d" Property CustomTextText "%s"', LNAME, r, text)
-      lines[#lines + 1] = string.format('SetUserVariable "RowG%d" "%d"', r, mode)
-      lines[#lines + 1] = string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, mode))
-      lines[#lines + 1] = string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, false))
-      writeMacro(no, name, lines)
+      log("5.12 Gradient 11-%d: Appearance 5005 / Cue 5023 gesetzt", 10 + ROWS)
     end
-    for r = 1, ROWS do
-      gradMacro(6840 + r - 1, "GradOff" .. r, r, 1, "off")
-      gradMacro(6860 + r - 1, "GradStatic" .. r, r, 2, "GRAD")
-      gradMacro(6870 + r - 1, "GradPhaser" .. r, r, 3, "PHAS")
-    end
-    log("5.12 Grad je Reihe 6840-%d: %d Makros, Thru auf BASE+17", 6839 + ROWS * 3, ROWS * 3)
 
+    -- Dispatch-Makros fuer den Store/Recall des Grad-Zustands.
+    -- Die eigentlichen Buttons brauchen sie NICHT mehr (direkte Sequenz).
+    for r = 1, ROWS do
+      writeMacro(GRADDISP(r, 1), string.format("D_G%d_1", r), {
+        string.format('Off Sequence %d', GRADSEQ(r)),
+      })
+      writeMacro(GRADDISP(r, 2), string.format("D_G%d_2", r), {
+        string.format('Go+ Sequence %d', GRADSEQ(r)),
+      })
+      writeMacro(GRADDISP(r, 3), string.format("D_G%d_3", r), {
+        string.format('Go+ Sequence %d', GRADSEQ(r)),
+      })
+    end
     -- 5.13 All-Buttons
-    writeMacro(6880, "Grad all static", { string.format('Macro 6860 Thru %d', 6859 + ROWS) })
-    writeMacro(6881, "Grad all phaser", { string.format('Macro 6870 Thru %d', 6869 + ROWS) })
-    writeMacro(6882, "Grad all off", { string.format('Macro 6840 Thru %d', 6839 + ROWS) })
+    -- Grad all feuert alle Gradient-Sequenzen, RB all alle Rainbow-Slots.
+    -- Die alten 6840/6860/6870 gibt es nicht mehr (GradR ist jetzt ein
+    -- direkter Go+ auf die Sequenz).
+    do
+      local lines = {}
+      for r = 1, ROWS do lines[#lines + 1] = string.format('Go+ Sequence %d', GRADSEQ(r)) end
+      writeMacro(6880, "Grad all", lines)
+    end
     do
       local lines = {}
       for r = 1, ROWS do lines[#lines + 1] = string.format('Go+ Sequence %d', RBSEQ(r)) end
       writeMacro(6883, "RB all", lines)
+    end
+    -- 6881/6882 werden nicht mehr gebraucht: STATIC/PHASER (6700/6701)
+    -- setzen global den Speed, das ist der einzige Unterschied.
+    for _, no in ipairs({ 6881, 6882 }) do
+      Cmd(string.format('Delete Macro %d /nc', no)); Y()
     end
     -- Appearances fuer die All-Buttons (Elemente erben)
     Cmd('Assign Appearance 5041 At Macro 6880') -- Gradient All
@@ -905,21 +951,14 @@ local function main()
     Y()
     log("5.13 All-Buttons 6880-6883 (Appearance 5041 / 4998)")
 
-    -- 5.14 GradR<n> Layout-Button (ruft den global gewaehlten Modus dieser Reihe)
-    -- Appearance kommt aus dem Zielmakro (6840/6860/6870), weil die den
-    -- Zustand setzen. Der Button selbst ist nur der Verteiler.
-    for r = 1, ROWS do
-      writeMacro(6885 + r - 1, "GradR" .. r, { string.format('Macro $GMode%d', r) })
-    end
-    log("5.14 GradR-Buttons 6885-%d: %d x 1 Zeile", 6884 + ROWS, ROWS)
-
     -- 5.15 Rainbow je Reihe
     -- Appearance 4998 (Rainbow On) sitzt am Makro, das Element erbt.
     for r = 1, ROWS do
       writeMacro(6910 + r - 1, "RB R" .. r, {
         string.format('Go+ Sequence %d', RBSEQ(r)),
         string.format('SetUserVariable "RowRB%d" "2"', r),
-        string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, true)),
+        -- Rainbow-Sequenznummer merken (nicht 0 = an)
+        string.format('SetUserVariable "RowCt%d" "%d"', r, RBSEQ(r)),
         string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, 1)),
         string.format('Set Layout "%s"."GradR%d" Property CustomTextText "RB"', LNAME, r),
       })
@@ -928,13 +967,10 @@ local function main()
     end
     log("5.15 Rainbow je Reihe 6910-%d (Appearance 4998)", 6909 + ROWS)
 
-    -- 5.16 Dispatch-Makros (Einzeiler, vom Recall ueber $Variablen gerufen)
+    -- 5.16 Dispatch-Makros fuer Grad und Rainbow. Die 84 FARB-Dispatch-
+    -- Makros entfallen: der Recall ruft Go+ Sequence $I<n>_R<r>.
     for r = 1, ROWS do
-      for i = 1, #COLORS do
-        writeMacro(COLORDISP(r, i), string.format("D_C%d_%02d", r, i),
-          { string.format('Go+ Sequence %d', SEQ(r, i)) })
-      end
-      -- WICHTIG: Diese Dispatch-Makros werden vom RECALL gerufen und
+      -- FARB-Dispatch entfaellt: Recall nutzt Go+ Sequence $I<n>_R<r>
       -- duerfen die Farben der Reihe NICHT ausschalten. Genau das war der
       -- Fehler: D_G1_1 rief "Macro 6840" (GradOff1), und GradOff1 beginnt
       -- mit "Off Sequence 5005 Thru 5022" - es loeschte also die Farbe,
@@ -949,17 +985,20 @@ local function main()
             string.format('Off Sequence %d', GRADSEQ(r)),
             string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r),
           }
-        elseif mode == 2 then
-          body = {
-            string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.*', GRAD_RESULT, GRADSEQ(r)),
-            string.format('Go+ Sequence %d', GRADSEQ(r)),
-            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "GRAD"', LNAME, r),
-          }
         else
+          -- STATIC und PHASER sind identisch bis auf die Speed im MAtricks.
+          -- Die Recipe bleibt 4.32 (Farbverlauf), damit die Step-Farben
+          -- weiter greifen. KEIN Assign Preset 21.x hier - das wuerde die
+          -- Farbzelle ersetzen.
+          local speed = (mode == 3) and 60 or 0
           body = {
-            string.format('Assign Preset 21.108 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r)),
+            string.format('Off Sequence %d', GRADSEQ(r)),
+            string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.1', GRAD_RESULT, GRADSEQ(r)),
+            string.format('Set MAtricks %d "SpeedfromX" "%d"', GRADMAT(r), speed),
+            string.format('Set MAtricks %d "SpeedtoX" "%d"', GRADMAT(r), speed),
             string.format('Go+ Sequence %d', GRADSEQ(r)),
-            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "PHAS"', LNAME, r),
+            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "%s"',
+              LNAME, r, (mode == 3) and "PHAS" or "GRAD"),
           }
         end
         body[#body + 1] = string.format('SetUserVariable "RowG%d" "%d"', r, mode)
@@ -970,35 +1009,36 @@ local function main()
       -- Tag von selbst aus), aus = RGB-Sequenz aus.
       writeMacro(RBDISP(r, false), string.format("D_B%d_off", r),
         { string.format('Off Sequence %d', RBSEQ(r)),
-          string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, false)),
+          string.format('SetUserVariable "RowCt%d" "0"', r),
           string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r) })
       writeMacro(RBDISP(r, true), string.format("D_B%d_on", r),
         { string.format('Go+ Sequence %d', RBSEQ(r)),
-          string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, true)),
+          string.format('SetUserVariable "RowCt%d" "%d"', r, RBSEQ(r)),
           string.format('Set Layout "%s"."GradR%d" Property CustomTextText "RB"', LNAME, r) })
     end
-    log("5.16 Dispatch-Makros: Farbe 7020-%d (%d), Grad 7140-%d (%d), Rainbow 7170-%d (%d)",
-      7019 + ROWS * #COLORS, ROWS * #COLORS, 7139 + ROWS * 3, ROWS * 3, 7169 + ROWS * 2, ROWS * 2)
+    log("5.16 Dispatch-Makros: Grad 7140-%d (%d), Rainbow 7170-%d (%d). Farb-Dispatch entfaellt.",
+      7139 + ROWS * 3, ROWS * 3, 7169 + ROWS * 2, ROWS * 2)
 
     -- 5.17 Startwerte
     for r = 1, ROWS do
       Cmd(string.format('SetUserVariable "RowG%d" "1"', r))
       Cmd(string.format('SetUserVariable "RowRB%d" "1"', r))
       Cmd(string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, 1)))
-      Cmd(string.format('SetUserVariable "RowCt%d" "%d"', r, RBDISP(r, false)))
-      Cmd(string.format('SetUserVariable "GMode%d" "%d"', r, 6840 + r - 1))
-      Cmd(string.format('SetUserVariable "RowC%d" "%d"', r, COLORDISP(r, 1)))
+      -- Rainbow: die SEQUENZNUMMER des RGB-Slots ist "aus" = 0
+      Cmd(string.format('SetUserVariable "RowCt%d" "0"', r))
+      -- Farbe: die SEQUENZNUMMER (weiss = erste Farbe der Reihe)
+      Cmd(string.format('SetUserVariable "RowC%d" "%d"', r, SEQ(r, 1)))
     end
     Cmd('SetUserVariable "Armed" "1"')
     for n = 1, 8 do
       Cmd(string.format('SetUserVariable "M%d" "%d"', n, 6920 + n - 1))
       for r = 1, ROWS do
-        Cmd(string.format('SetUserVariable "I%d_R%d" "%d"', n, r, COLORDISP(r, 1)))
+        Cmd(string.format('SetUserVariable "I%d_R%d" "%d"', n, r, SEQ(r, 1)))
         Cmd(string.format('SetUserVariable "G%d_R%d" "%d"', n, r, GRADDISP(r, 1)))
-        Cmd(string.format('SetUserVariable "B%d_R%d" "%d"', n, r, RBDISP(r, false)))
+        Cmd(string.format('SetUserVariable "B%d_R%d" "0"', n, r))
       end
     end
-    log("5.17 Startwerte gesetzt (Armed=1, alle Slots auf Weiss/off)")
+    log("5.17 Startwerte gesetzt (Farbe = Sequenznummer, Rainbow 0 = aus)")
     log("5) Makros geschrieben: %d", NMAC)
   end
 
@@ -1017,9 +1057,9 @@ local function main()
 
       -- 6.1 All-Picker (y 260)
       do
-        local y, x = 260, -850
-        push { obj = "Macro 5075", name = "AllOFF", text = "", hideName = true, w = 70, x = x, y = y, action = ACTION_GOPLUS }
-        x = x + 70
+        local y, x = 260, -870
+        push { obj = "Macro 5075", name = "AllOFF", text = "", hideName = true, w = 50, x = x, y = y, action = ACTION_GOPLUS }
+        x = x + 60
         for i = 1, #COLORS do
           -- Appearance kommt vom Makro (siehe 5.1), nicht vom Element.
           -- Das Element bleibt auf Standard und erbt.
@@ -1038,8 +1078,8 @@ local function main()
       for r = 1, ROWS do
         local y, x = 200 - (r - 1) * 50, -900
         push { obj = "Sequence " .. SELECTOR(r), name = "SelRow_" .. r, text = "",
-          w = 120, x = x, y = y, action = ACTION_GOTO }
-        x = x + 120
+          w = 80, x = x, y = y, action = ACTION_GOTO }
+        x = x + 90
         for i = 1, #COLORS do
           -- Farb-Buttons: KEINE Appearance setzen. Das Element erbt die der
           -- Sequenz und springt dadurch auf "White Active" um. Das ist die
@@ -1051,8 +1091,10 @@ local function main()
         push { obj = "Sequence " .. RBSEQ(r), name = "RB" .. r, text = "",
           w = 50, x = x, y = y, hideName = true, action = ACTION_GOPLUS }
         x = x + 50
-        push { obj = "Macro " .. (6885 + r - 1), name = "GradR" .. r, text = "off",
-          w = 50, x = x, y = y, action = ACTION_GOPLUS }
+        -- Gradient-Button: die SEQUENZ selbst, kein Makro (Bens Vorgabe).
+        -- Appearance kommt aus der Sequenz (5005) bzw. dem Cue (5023).
+        push { obj = "Sequence " .. GRADSEQ(r), name = "GradR" .. r, text = "",
+          w = 50, x = x, y = y, hideName = true, action = ACTION_GOPLUS }
       end
 
       -- 6.27 Gradient-Farben Step 1 und Step 2 (global, y -60 / -120)
@@ -1060,12 +1102,11 @@ local function main()
       -- bzw. 4.34 (Step 2); der Verlauf 4.35 wird daraus gebaut und gilt
       -- fuer ALLE Reihen.
       do
-        local steps = { { -120, 6960, "GradStep1", "Step 1" },
-          { -180, 6980, "GradStep2", "Step 2" } }
+        local steps = { { -110, 6960, "GradStep1", "Step 1" },
+          { -160, 6980, "GradStep2", "Step 2" } }
         for _, st in ipairs(steps) do
           local y, x = st[1], -900
-          push { name = st[3] .. "_lbl", text = st[4], w = 120, x = x, y = y }
-          x = x + 120
+          x = x + 90
           for i = 1, #COLORS do
             push { obj = "Macro " .. (st[2] + i), name = st[3] .. "_" .. i, text = "",
               w = 50, x = x, y = y, hideName = true, action = ACTION_GOPLUS }
@@ -1078,40 +1119,47 @@ local function main()
       -- EIN Form-Button (Form) oeffnet das Goto-Menue mit Sin/Lin/Chase/Ramp.
       -- Dazu die Toggles XGroup 0/2 und XWings 0/2 (global, alle Reihen).
       do
-        local y, x = -240, -900
-        push { name = "OptLbl", text = "Options", w = 120, x = x, y = y }
-        x = x + 120
+        local y, x = -110, -110
         local opts = {
-          { "Sequence " .. CHASE_SEQ,  "FormChase", "Form",   70 },
-          { "Macro " .. XGROUP_MAC[1], "XGrp0",     "XGrp 0", 70 },
-          { "Macro " .. XGROUP_MAC[2], "XGrp2",     "XGrp 2", 70 },
-          { "Macro " .. XWINGS_MAC[1], "XWng0",     "Wing 0", 70 },
-          { "Macro " .. XWINGS_MAC[2], "XWng2",     "Wing 2", 70 },
+          -- { "Sequence " .. CHASE_SEQ,  "FormChase", "Form",   50 },
+          { "Macro " .. XGROUP_MAC[1], "XGrp0", "XGrp 0", 50 },
+          { "Macro " .. XGROUP_MAC[2], "XGrp2", "XGrp 2", 50 },
+          { "Macro " .. XWINGS_MAC[1], "XWng0", "Wing 0", 50 },
+          { "Macro " .. XWINGS_MAC[2], "XWng2", "Wing 2", 50 },
         }
-        for _, m in ipairs(opts) do
-          push { obj = m[1], name = m[2], text = m[3], w = m[4], x = x, y = y,
-            action = ACTION_GOPLUS }
+        for _i, m in ipairs(opts) do
+          local mac = {
+            obj = m[1],
+            name = m[2],
+            text = m[3],
+            w = m[4],
+            x = x,
+            y = y,
+            action = ACTION_GOPLUS
+          }
+          if m[2]:match('^Form') then mac.action = ACTION_GOTO end
+          push(mac)
           x = x + m[4]
+          if _i == 1 then y = y + 50 end
         end
       end
 
       -- 6.3 Modus-Zeile (y -240)
       do
-        local y, x = -300, -900
+        local y, x = -110, -900
         local row = {
-          { "Macro 6700", "ModeStatic", "STATIC",   90 },
-          { "Macro 6701", "ModePhaser", "PHASER",   90 },
-          { "Macro 6702", "ModeOff",    "Grad OFF", 90 },
+          { "Macro 6700", "ModeStatic", "STATIC", 50 },
+          { "Macro 6701", "ModePhaser", "PHASER", 50 },
         }
         for _, m in ipairs(row) do
           push { obj = m[1], name = m[2], text = m[3], w = m[4], x = x, y = y, action = ACTION_GOPLUS }
-          x = x + m[4]
+          y = y - m[4]
         end
       end
 
       -- 6.4 Fade rechts (y 200)
       do
-        local y, x = 200, 200
+        local y, x = 200, 100
         push { name = "LblFade", text = "Fade", w = 90, x = 100, y = y }
         for k = 0, 3 do
           -- KEINE Appearance am Element. Das Element erbt vom Makro, und der
@@ -1145,9 +1193,9 @@ local function main()
       -- 6.6 Settings (y -300)
       do
         local y, x = -300, -300
-        push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 120, x = x, y = y,
+        push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 80, x = x, y = y,
           action = ACTION_GOPLUS }
-        x = x + 120
+        x = x + 80
         for n = 1, 8 do
           push { obj = "Macro " .. (6670 + n - 1), name = "SlotBtn" .. n, text = "Slot " .. n,
             w = 58, x = x, y = y, action = ACTION_GOPLUS }
