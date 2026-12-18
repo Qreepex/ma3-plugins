@@ -577,13 +577,13 @@ local function main()
               cueFail = cueFail + 1
               warn("Sequenz %d: COMMAND nicht lesbar (Cue %d Part %d)", sn, cidx, pidx)
             else
-              local cmarker = string.format('SetUserVariable "RowC%d"', r)
+              local cmarker = string.format('SetUserVariable "RowSeq%d"', r)
               if old:find(cmarker, 1, true) then
                 cueOk = cueOk + 1
               else
                 -- Die SEQUENZNUMMER speichern, nicht eine Makronummer.
                 -- Der Recall ruft spaeter direkt 'Go+ Sequence $var'.
-                local new = string.format('%s ; SetUserVariable "RowC%d" "%d"',
+                local new = string.format('%s ; SetUserVariable "RowSeq%d" "%d"',
                   old, r, sn)
                 local okS = pcall(function() part:Set('COMMAND', new) end)
                 local okB, backRaw = pcall(function() return part:Get('COMMAND') end)
@@ -652,12 +652,12 @@ local function main()
           else
             local okG, raw = pcall(function() return part:Get('COMMAND') end)
             local old = (okG and toStr(raw)) or ""
-            local cmarker = string.format('SetUserVariable "RowCt%d"', r)
+            local cmarker = string.format('SetUserVariable "RowSeq%d"', r)
             if old:find(cmarker, 1, true) then
               rbOk = rbOk + 1
             else
               -- Sequenznummer des RGB-Slots (= Rainbow), keine Makronummer
-              local add = string.format('SetUserVariable "RowCt%d" "%d"', r, sn)
+              local add = string.format('SetUserVariable "RowSeq%d" "%d"', r, sn)
               local new = (old ~= "") and (old .. " ; " .. add) or add
               local okS = pcall(function() part:Set('COMMAND', new) end)
               local okB, backRaw = pcall(function() return part:Get('COMMAND') end)
@@ -702,27 +702,29 @@ local function main()
     log("5.7 Slot-Buttons 6670-6675: 6 x 1 Zeile, Appearance 5070-5075; 6676/6677 geloescht")
 
     -- 5.8 Slot Recall 6920-6927
-    --     Farbe und Rainbow sind SEQUENZNUMMERN -> direkt "Go+ Sequence $var".
-    --     Nur der Grad braucht noch eine Makronummer (6840/6860/6870).
+    --
+    -- Ben: "Die Slots sollen nichts machen ausser einfach die eine richtige
+    -- Sequenz pro Reihe zu aktivieren, mehr nicht."
+    --
+    -- Also EINE Variable pro Reihe: I<n>_R<r> = Sequenznummer. Der Recall
+    -- ist damit ein einziger Go+ je Reihe. Farben und Rainbow schalten sich
+    -- ueber das Tag Color Group <r> von selbst aus, Gradient-Buttons ebenso.
     for n = 1, 8 do
       local lines = {}
       for r = 1, ROWS do
-        lines[#lines + 1] = string.format('Go+ Sequence $I%d_R%d', n, r)
-        lines[#lines + 1] = string.format('Macro $G%d_R%d', n, r)
-        lines[#lines + 1] = string.format('Go+ Sequence $B%d_R%d', n, r)
+        lines[#lines + 1] = string.format("Go+ Sequence $I%d_R%d", n, r)
       end
       writeMacro(6920 + n - 1, "Slot " .. n .. " Recall", lines)
     end
 
     -- 5.9 Slot Store 6928-6935
-    -- RowC<r>  = Farbe (aus dem Cue der Farbsequenz)
-    -- RowGSeq  = Grad-Zustand (aus 6840/6860/6870)
-    -- RowCt    = Rainbow (aus dem Cue des RGB-Slots, 5.5b)
+    -- Speichert nur, welche Sequenz je Reihe laeuft (statische Farbe,
+    -- Rainbow oder Gradient). Was IM Gradient steht, ist egal.
     for n = 1, 8 do
       local lines = {}
-      for r = 1, ROWS do lines[#lines + 1] = string.format('SetUserVariable "I%d_R%d" $RowC%d', n, r, r) end
-      for r = 1, ROWS do lines[#lines + 1] = string.format('SetUserVariable "G%d_R%d" $RowGSeq%d', n, r, r) end
-      for r = 1, ROWS do lines[#lines + 1] = string.format('SetUserVariable "B%d_R%d" $RowCt%d', n, r, r) end
+      for r = 1, ROWS do
+        lines[#lines + 1] = string.format('SetUserVariable "I%d_R%d" $RowSeq%d', n, r, r)
+      end
       lines[#lines + 1] = 'SetUserVariable "Armed" "1"'
       for m = 1, 8 do
         lines[#lines + 1] = string.format('SetUserVariable "M%d" "%d"', m, 6920 + m - 1)
@@ -919,7 +921,10 @@ local function main()
     -- Damit zeigt der Button automatisch aktiv/inaktiv, ohne Makro und
     -- ohne CustomText. PREFERCUEAPPEARANCE muss dafuer true sein.
     do
-      local SP, okP = pcall(function() return DataPool().Sequences end)
+      local okP, SP = pcall(function() return DataPool().Sequences end)
+      if not okP or not SP then
+        warn("Sequences-Pool nicht lesbar"); SP = nil
+      end
       for r = 1, ROWS do
         local gs = GRADSEQ(r)
         Cmd(string.format('Assign Appearance 5005 At Sequence %d', gs)); Y()
@@ -928,8 +933,20 @@ local function main()
         Cmd(string.format('Assign Appearance 5023 At Sequence %d Cue 1 Part 0', gs)); Y()
         -- Cue-Appearance soll gewinnen (dann springt der Button auf Active)
         pcall(function() SP[gs]:Set('PREFERCUEAPPEARANCE', true) end)
+        -- Der Cue muss RowSeq<r> mitschreiben, damit der Store weiss, dass
+        -- diese Reihe auf Gradient steht (Bens Vorgabe: nur DASS, nicht was).
+        -- Der Cue-Command wird per Set geschrieben: der Cmd-Weg kommt mit
+        -- den verschachtelten Anfuehrungszeichen nicht durch (live geprueft).
+        local pc = SP[gs] and SP[gs]:Ptr(3)
+        local pp = pc and pc:Ptr(1)
+        if pp then
+          pcall(function()
+            pp:Set('COMMAND', string.format('SetUserVariable "RowSeq%d" "%d"', r, gs))
+          end)
+        end
+        Y()
       end
-      log("5.12 Gradient 11-%d: Appearance 5005 / Cue 5023 gesetzt", 10 + ROWS)
+      log("5.12 Gradient 11-%d: Appearance 5005/5023 + RowSeq im Cue", 10 + ROWS)
     end
 
     -- Dispatch-Makros fuer den Store/Recall des Grad-Zustands.
@@ -977,7 +994,7 @@ local function main()
         string.format('Go+ Sequence %d', RBSEQ(r)),
         string.format('SetUserVariable "RowRB%d" "2"', r),
         -- Rainbow-Sequenznummer merken (nicht 0 = an)
-        string.format('SetUserVariable "RowCt%d" "%d"', r, RBSEQ(r)),
+        string.format('SetUserVariable "RowSeq%d" "%d"', r, RBSEQ(r)),
         string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, 1)),
         string.format('Set Layout "%s"."GradR%d" Property CustomTextText "RB"', LNAME, r),
       })
@@ -1002,7 +1019,6 @@ local function main()
         if mode == 1 then
           body = {
             string.format('Off Sequence %d', GRADSEQ(r)),
-            string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r),
           }
         else
           -- STATIC und PHASER sind identisch bis auf die Speed im MAtricks.
@@ -1028,12 +1044,12 @@ local function main()
       -- Tag von selbst aus), aus = RGB-Sequenz aus.
       writeMacro(RBDISP(r, false), string.format("D_B%d_off", r),
         { string.format('Off Sequence %d', RBSEQ(r)),
-          string.format('SetUserVariable "RowCt%d" "0"', r),
-          string.format('Set Layout "%s"."GradR%d" Property CustomTextText "off"', LNAME, r) })
+          string.format('SetUserVariable "RowSeq%d" "0"', r)
+        })
       writeMacro(RBDISP(r, true), string.format("D_B%d_on", r),
         { string.format('Go+ Sequence %d', RBSEQ(r)),
-          string.format('SetUserVariable "RowCt%d" "%d"', r, RBSEQ(r)),
-          string.format('Set Layout "%s"."GradR%d" Property CustomTextText "RB"', LNAME, r) })
+          string.format('SetUserVariable "RowSeq%d" "%d"', r, RBSEQ(r))
+        })
     end
     log("5.16 Dispatch-Makros: Grad 7140-%d (%d), Rainbow 7170-%d (%d). Farb-Dispatch entfaellt.",
       7139 + ROWS * 3, ROWS * 3, 7169 + ROWS * 2, ROWS * 2)
@@ -1044,9 +1060,9 @@ local function main()
       Cmd(string.format('SetUserVariable "RowRB%d" "1"', r))
       Cmd(string.format('SetUserVariable "RowGSeq%d" "%d"', r, GRADDISP(r, 1)))
       -- Rainbow: die SEQUENZNUMMER des RGB-Slots ist "aus" = 0
-      Cmd(string.format('SetUserVariable "RowCt%d" "0"', r))
+      Cmd(string.format('SetUserVariable "RowSeq%d" "0"', r))
       -- Farbe: die SEQUENZNUMMER (weiss = erste Farbe der Reihe)
-      Cmd(string.format('SetUserVariable "RowC%d" "%d"', r, SEQ(r, 1)))
+      Cmd(string.format('SetUserVariable "RowSeq%d" "%d"', r, SEQ(r, 1)))
     end
     Cmd('SetUserVariable "Armed" "1"')
     for n = 1, 8 do
@@ -1164,7 +1180,7 @@ local function main()
           x = x + m[4]
           if _i == 2 then
             y = y - 50
-            x = -110
+            x = -100
             push { name = "LblXWings", text = "XWings", w = 50, x = x, y = y }
             x = x + 50
           end
