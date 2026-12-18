@@ -436,7 +436,7 @@ local function main()
       log("5.2 All Color OFF (5075): %d Zeilen", #lines)
     end
 
-    -- 5.3 Fade-Stufen 6640-6643 + INPUT 6644
+    -- 5.3 Fade-Stufen 6640-6642 + INPUT 6644
     --
     -- Aufbau vom Original uebernommen (Macro 5077-5081 "Color XFade"),
     -- nur auf die MAtricks dieses Layouts umgesetzt:
@@ -446,12 +446,12 @@ local function main()
     -- Die Active-Appearance traegt der Makro selbst: das Layout-Element
     -- zeigt auf das Makro und erbt dessen Appearance.
     do
-      local FADE_APP    = { [0] = 5185, [1] = 5186, [2] = 5187, [3] = 5188 } -- Fade 0..3 Active
-      local FADE_OFF    = { [0] = 5167, [1] = 5168, [2] = 5169, [3] = 5170 } -- Fade 0..3
-      local FADE_IN     = 5189                                               -- Fade INPUT Active
+      local FADE_APP    = { [0] = 5185, [1] = 5186, [2] = 5187, } -- Fade 0..2 Active
+      local FADE_OFF    = { [0] = 5167, [1] = 5168, [2] = 5169, } -- Fade 0..2
+      local FADE_IN     = 5189                                    -- Fade INPUT Active
       local FADE_IN_OFF = 5171
 
-      for k = 0, 3 do
+      for k = 0, 2 do
         writeMacro(6640 + k, string.format("XFade %d", k), {
           string.format('SetGlobalVariable "MAstart_ColorXFade" "%d"', k),
           'Set MAtricks "Color Group*" "FadefromX" $MAstart_ColorXFade',
@@ -460,7 +460,6 @@ local function main()
           string.format('Assign Appearance %d At Macro %d', FADE_OFF[0], 6640),
           string.format('Assign Appearance %d At Macro %d', FADE_OFF[1], 6641),
           string.format('Assign Appearance %d At Macro %d', FADE_OFF[2], 6642),
-          string.format('Assign Appearance %d At Macro %d', FADE_OFF[3], 6643),
           string.format('Assign Appearance %d At Macro %d', FADE_APP[k], 6640 + k),
         })
         Cmd(string.format('Assign Appearance %d At Macro %d', FADE_OFF[k], 6640 + k))
@@ -474,18 +473,17 @@ local function main()
         string.format('Assign Appearance %d At Macro 6640', FADE_OFF[0]),
         string.format('Assign Appearance %d At Macro 6641', FADE_OFF[1]),
         string.format('Assign Appearance %d At Macro 6642', FADE_OFF[2]),
-        string.format('Assign Appearance %d At Macro 6643', FADE_OFF[3]),
         string.format('Assign Appearance %d At Macro 6644', FADE_IN),
       })
       Cmd(string.format('Assign Appearance %d At Macro 6644', FADE_IN_OFF))
       log("5.3 Fade 6640-6644: nach Original 5077-5081, Active-Appearance inklusive")
     end
 
-    -- 5.4 Delay-Stufen 6650-6653 + INPUT 6654 + Invert 6655
+    -- 5.4 Delay-Stufen 6650-6652 + INPUT 6654 + Invert 6655
     -- Aufbau vom Original (Macro 5082-5088 "Color XDelay").
     do
-      local DLY_APP     = { [0] = 5190, [1] = 5191, [2] = 5192, [3] = 5193 }
-      local DLY_OFF     = { [0] = 5172, [1] = 5173, [2] = 5174, [3] = 5175 }
+      local DLY_APP     = { [0] = 5190, [1] = 5191, [2] = 5192, }
+      local DLY_OFF     = { [0] = 5172, [1] = 5173, [2] = 5174, }
       local DLY_IN      = 5194 -- Delay INPUT Active
       local DLY_IN_OFF  = 5176
       local INV_OFF_APP = 5177 -- Delay Direction
@@ -501,9 +499,9 @@ local function main()
         }
       end
 
-      for k = 0, 3 do
+      for k = 0, 2 do
         local lines = delayCommon(k)
-        for j = 0, 3 do
+        for j = 0, 2 do
           lines[#lines + 1] = string.format('Assign Appearance %d At Macro %d', DLY_OFF[j], 6650 + j)
         end
         lines[#lines + 1] = string.format('Assign Appearance %d At Macro %d', DLY_APP[k], 6650 + k)
@@ -518,7 +516,6 @@ local function main()
         string.format('Assign Appearance %d At Macro 6650', DLY_OFF[0]),
         string.format('Assign Appearance %d At Macro 6651', DLY_OFF[1]),
         string.format('Assign Appearance %d At Macro 6652', DLY_OFF[2]),
-        string.format('Assign Appearance %d At Macro 6653', DLY_OFF[3]),
         string.format('Assign Appearance %d At Macro 6654', DLY_IN),
       })
       Cmd(string.format('Assign Appearance %d At Macro 6654', DLY_IN_OFF))
@@ -1140,7 +1137,10 @@ local function main()
           if m[2]:match('^Form') then mac.action = ACTION_GOTO end
           push(mac)
           x = x + m[4]
-          if _i == 1 then y = y + 50 end
+          if _i == 2 then
+            y = y - 50
+            x = -110
+          end
         end
       end
 
@@ -1159,47 +1159,49 @@ local function main()
 
       -- 6.4 Fade rechts (y 200)
       do
-        local y, x = 200, 100
-        push { name = "LblFade", text = "Fade", w = 90, x = 100, y = y }
-        for k = 0, 3 do
+        local y, x = 260, 50
+        push { name = "LblFade", text = "Fade", w = 50, x = x, y = y }
+        y = y - 50
+        for k = 0, 2 do
           -- KEINE Appearance am Element. Das Element erbt vom Makro, und der
           -- Makro setzt selbst die inaktive bzw. aktive Fade-Appearance
           -- (siehe 5.3). Genau so ist der Original-Picker in Layout 2 gebaut:
           --   Layout 2.92 APPEARANCE = <Color XFade 0>   (Standard, erbt)
           --   Macro 5077 APPEARANCE = Appearance 5185    (Fade 0 Active)
-          push { obj = "Macro " .. (6640 + k), name = "XFade" .. k, text = "", w = 58, x = x, y = y,
+          push { obj = "Macro " .. (6640 + k), name = "XFade" .. k, text = "", w = 50, x = x, y = y,
             hideName = true, action = ACTION_GOPLUS }
-          x = x + 60
+          y = y - 50
         end
-        push { obj = "Macro 6644", name = "FadeInput", text = "", w = 58, x = x, y = y,
+        push { obj = "Macro 6644", name = "FadeInput", text = "", w = 50, x = x, y = y,
           hideName = true, action = ACTION_GOPLUS }
       end
 
       -- 6.5 Delay rechts (y 140 / 80)
       do
-        local y, x = 140, 200
-        push { name = "LblDelay", text = "Delay", w = 90, x = 100, y = y }
-        for k = 0, 3 do
-          push { obj = "Macro " .. (6650 + k), name = "XDelay" .. k, text = "", w = 58, x = x, y = y,
+        local y, x = 260, 100
+        push { name = "LblDelay", text = "Delay", w = 50, x = x, y = y }
+        y = y - 50
+        for k = 0, 2 do
+          push { obj = "Macro " .. (6650 + k), name = "XDelay" .. k, text = "", w = 50, x = x, y = y,
             hideName = true, action = ACTION_GOPLUS }
-          x = x + 60
+          y = y - 50
         end
-        push { obj = "Macro 6654", name = "DelayInput", text = "", w = 58, x = x, y = y,
+        push { obj = "Macro 6654", name = "DelayInput", text = "", w = 50, x = x, y = y,
           hideName = true, action = ACTION_GOPLUS }
-        push { obj = "Macro 6655", name = "DelayInv", text = "", w = 58, x = 200, y = 80,
-          hideName = true, action = ACTION_GOPLUS }
+        -- push { obj = "Macro 6655", name = "DelayInv", text = "", w = 50, x = 200, y = 80,
+        --   hideName = true, action = ACTION_GOPLUS }
       end
 
       -- 6.6 Settings (y -300)
       do
-        local y, x = -300, -300
-        push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 80, x = x, y = y,
+        local y, x = 260, 0
+        push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 50, x = x, y = y,
           action = ACTION_GOPLUS }
-        x = x + 80
+        y = y - 50
         for n = 1, 8 do
           push { obj = "Macro " .. (6670 + n - 1), name = "SlotBtn" .. n, text = "Slot " .. n,
-            w = 58, x = x, y = y, action = ACTION_GOPLUS }
-          x = x + 58
+            w = 50, x = x, y = y, action = ACTION_GOPLUS }
+          y = y - 50
         end
       end
 
