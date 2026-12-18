@@ -73,7 +73,7 @@ local ROWS   = 6
 -- Skript geschrieben - das macht das Create-Selector-Plugin (Plugin 3).
 local function SELECTOR(r) return 2300 + r - 1 end
 
-local RUN                        = {
+local RUN             = {
   tags    = true,
   recipes = true,
   cleanup = true,
@@ -83,20 +83,20 @@ local RUN                        = {
 }
 
 -- ---------------------------------------------------------------- Tabellen
-local COLORS                     = { "White", "CTO", "Red", "Orange", "Yellow", "Fern Green", "Full Green",
+local COLORS          = { "White", "CTO", "Red", "Orange", "Yellow", "Fern Green", "Full Green",
   "Sea Green", "Cyan", "Lavender", "Blue", "Violet", "Magenta", "Pink" }
 -- Appearance-Offset (2 = CTB wird uebersprungen)
-local OFFSET                     = { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }
+local OFFSET          = { 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 }
 -- 18er-Bloecke der Farbsequenzen
-local BASE                       = { 0, 18, 36, 54, 72, 90, 108, 126 }
+local BASE            = { 0, 18, 36, 54, 72, 90, 108, 126 }
 -- All-Picker-Makros in Farbreihenfolge (14, ohne CTB)
-local ALLM                       = { 5059, 5060, 5062, 5063, 5064, 5065, 5066, 5067, 5068, 5069, 5070, 5071, 5072, 5073 }
+local ALLM            = { 5059, 5060, 5062, 5063, 5064, 5065, 5066, 5067, 5068, 5069, 5070, 5071, 5072, 5073 }
 
 -- Appearance-Nummern der "All"-Reihe. WICHTIG: 5044 = CTB All wird
 -- uebersprungen, weil es im Layout keinen CTB-Button gibt. Wer stumpf
 -- 5042+i-1 rechnet, schiebt ab Red alles um eins nach hinten - CTB All
 -- landet dann auf dem Red-Button und Pink faellt hinten raus.
-local ALLAPPEARANCE              = {
+local ALLAPPEARANCE   = {
   5042, -- White All
   5043, -- CTO All
   5045, -- Red All       (5044 = CTB All uebersprungen)
@@ -112,6 +112,17 @@ local ALLAPPEARANCE              = {
   5055, -- Magenta All
   5056, -- Pink All
 }
+
+-- Appearance-Nummern der normalen Farbe (inaktiv) und ihrer Active-Variante.
+-- Live geprueft: 5006+offset = "White".."Pink", 5024+offset = "... Active".
+-- Die Gradient-Step-Picker benutzen dieselben Farben wie die Reihen, damit
+-- man die Farbe sieht statt den Namen zu lesen.
+local COLORAPPEARANCE = {}
+local COLORACTIVE     = {}
+for i, off in ipairs(OFFSET) do
+  COLORAPPEARANCE[i] = 5006 + off
+  COLORACTIVE[i]     = 5024 + off
+end
 
 local ACTION_GOPLUS, ACTION_GOTO = 3, 16
 
@@ -145,23 +156,34 @@ local function GRADMAT(r) return 234 + r end
 -- Presets, die den Verlauf ausmachen:
 --   4.33 = Startfarbe (Step 1), 4.34 = Endfarbe (Step 2),
 --   4.35 = der fertige Verlauf (wird von Seq 11..16 benutzt).
-local GRAD_STEP1, GRAD_STEP2, GRAD_RESULT = 33, 34, 35
+-- Der Verlauf besteht aus DREI Presets (von Ben am 2026-12-18 angelegt):
+--   4.30 "Gradient Step 1"   -> Startfarbe
+--   4.31 "Gradient Step 2"   -> Endfarbe
+--   4.32 "Gradient"          -> PhaserRecipe, referenziert 4.30 und 4.31
+--
+-- WICHTIG: nur 4.30 und 4.31 werden beschrieben. 4.32 zieht die Werte
+-- automatisch nach, weil seine PhaserRecipe als PRESET auf 4.30/4.31 zeigt
+-- (live geprueft: 4.32.1.1.1.1 PRESET = Preset 4.30, 4.32.1.1.2.1 = 4.31).
+-- Deshalb KEINE Kopie nach 4.32 - das war der Fehler, der den Verlauf
+-- zerstoert hat.
+local GRAD_STEP1, GRAD_STEP2, GRAD_RESULT = 30, 31, 32
 
--- Wellenformen: Preset 21.110 Sin / 111 Linear / 112 Chase / 113 Ramp.
--- Chase ist im Layout ein BUTTON, der auf die Cue-Sequenz 2370 springt
--- (ColPhasSelect_1), damit man den Cue direkt waehlen kann.
-local FORMS = { { 6800, "Form Sin", 110 }, { 6801, "Form Lin", 111 },
-                { 6803, "Form Ramp", 113 } }
-local CHASE_SEQ = 2370
+-- Wellenformen. Alle vier setzen Preset 21.110-113 in die Gradient-Sequenz.
+-- Im Layout ist das EIN Button (FormChase), der ein GOTO-MENUE oeffnet:
+-- Sequence 2370 mit 4 Cues (Sin/Lin/Chase/Ramp). Ein Cue-Klick setzt die
+-- Form UND springt zurueck, damit das Menue nicht stehen bleibt.
+local FORM_PRESETS                        = { 110, 111, 112, 113 }
+local FORM_NAMES                          = { "Sin", "Lin", "Chase", "Ramp" }
+local CHASE_SEQ                           = 2370
 
 -- Toggle-Makros fuer XGroup und XWings (global, wirken auf alle Reihen).
 -- 6955..6958, live geprueft frei (6950 StoreTbl wird geloescht).
-local XGROUP_MAC = { 6955, 6956 } -- [1] = XGroup 0, [2] = XGroup 2
-local XWINGS_MAC = { 6957, 6958 } -- [1] = XWings 0, [2] = XWings 2
-local XGROUP_APPEARANCE = { 5365, 5366 } -- "Color Phaser XGroup 0/2"
-local XGROUP_ACTIVE = { 5383, 5384 }     -- "... Active"
-local XWINGS_APPEARANCE = { 5377, 5378 } -- "Color Phaser XWings 0/2"
-local XWINGS_ACTIVE = { 5395, 5396 }     -- "... Active"
+local XGROUP_MAC                          = { 6955, 6956 } -- [1] = XGroup 0, [2] = XGroup 2
+local XWINGS_MAC                          = { 6957, 6958 } -- [1] = XWings 0, [2] = XWings 2
+local XGROUP_APPEARANCE                   = { 5365, 5366 } -- "Color Phaser XGroup 0/2"
+local XGROUP_ACTIVE                       = { 5383, 5384 } -- "... Active"
+local XWINGS_APPEARANCE                   = { 5377, 5378 } -- "Color Phaser XWings 0/2"
+local XWINGS_ACTIVE                       = { 5395, 5396 } -- "... Active"
 
 -- Dispatch-Makros (Einzeiler, vom Recall ueber $Variablen gerufen)
 -- Farbmakros: 7020 + (r-1)*14 + (i-1), je 1 Zeile "Go+ Sequence <sn>"
@@ -713,51 +735,92 @@ local function main()
     end
 
     -- 5.11 Form global
-    -- Wirkt auf den Gradient der Reihen (Seq 11..1<ROWS>). Sin/Linear/Ramp
-    -- setzen die Wellenform direkt; Chase ist ein eigener Button, der die
-    -- Cue-Sequenz 2370 anwaehlt (dort stehen die Cues zur Auswahl).
+    -- EIN Button (FormChase) oeffnet ein GOTO-MENUE auf Sequence 2370.
+    -- Vier Cues: Sin / Lin / Chase / Ramp.
+    --
+    -- WICHTIG: die Form kommt in eine ZWEITE Recipe-Zelle (Part 0.2), nicht
+    -- in die erste. `Assign Preset 21.x At ... Part 0.*` ERSETZT die Zelle,
+    -- und damit war der Farbverlauf (Preset 4.32) weg - genau der Fehler,
+    -- den Ben gemeldet hat. Mit Part 0.2 stehen beide nebeneinander:
+    --   Zelle 1: [<Gruppe>/32 'Gradient']        <- Farbe, bleibt
+    --   Zelle 2: [110 'Color Phaser Sin']        <- Form
     do
-      for _, f in ipairs(FORMS) do
-        writeMacro(f[1], f[2], { string.format(
-          'Assign Preset 21.%d At Sequence 11 Thru %d Cue 1 Part 0.*', f[3], 10 + ROWS) })
+      Cmd(string.format('Delete Sequence %d Cue Thru /nc', CHASE_SEQ)); Y()
+      for k, presetNo in ipairs(FORM_PRESETS) do
+        local fname = FORM_NAMES[k]
+        Cmd(string.format('Store Sequence %d Cue %d /nc', CHASE_SEQ, k)); Y()
+        Cmd(string.format('Label Sequence %d Cue %d "%s" /nc', CHASE_SEQ, k, fname))
+        -- Part 0.2 = zweite Zelle. Die Farbzelle in 0.1 bleibt unberuehrt.
+        local parts = {}
+        for r = 1, ROWS do
+          parts[#parts + 1] = string.format(
+            'Assign Preset 21.%d At Sequence %d Cue 1 Part 0.2', presetNo, GRADSEQ(r))
+        end
+        Cmd(string.format('Set Sequence %d Cue %d Property "command" "%s"',
+          CHASE_SEQ, k, table.concat(parts, "; ")))
+        Y()
       end
-      -- Chase: Sequenz waehlen. Der eigentliche Cue kommt aus 2370.
+      Cmd(string.format('Label Sequence %d "FormChase" /nc', CHASE_SEQ))
+
       writeMacro(6802, "Form Chase", { string.format('Goto Sequence %d Cue 1', CHASE_SEQ) })
-      log("5.11 Form: Sin/Lin/Ramp (6800/6801/6803) + Chase-Button (6802 -> Seq %d)", CHASE_SEQ)
+      log("5.11 Form: Goto-Menue Seq %d, Form in Part 0.2 (Farbzelle bleibt)", CHASE_SEQ)
+    end
+
+    -- 5.11a2 Gradient-Sequenzen auf das Verlauf-Preset 4.32 zeigen lassen.
+    -- Die Recipe-Kette ist: Seq 11..16 -> 4.32 (PhaserRecipe)
+    --                                            -> Step1 = 4.30
+    --                                            -> Step2 = 4.31
+    -- Der Cmd-Weg ist Pflicht: Set('PRESET', ...) greift am Pult nicht.
+    do
+      for r = 1, ROWS do
+        Cmd(string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.*',
+          GRAD_RESULT, GRADSEQ(r)))
+        Y()
+      end
+      log("5.11a2 Gradient 11-%d zeigen auf Preset 4.%d", 10 + ROWS, GRAD_RESULT)
     end
 
     -- 5.11b Gradient-Farben: Step 1 und Step 2 (GLOBAL fuer alle Reihen)
     --
     -- 14 Makros je Schritt. Jedes kopiert das passende Farb-Preset in
-    -- Preset 4.33 (Step 1) bzw. 4.34 (Step 2). Damit das sichtbar wird,
-    -- muss der Verlauf (Preset 4.35) neu gebaut werden - das macht das
-    -- Makro mit "Copy 4.35 At 4.35 /Overwrite" NICHT, deshalb bleibt der
-    -- Hinweis im Text.
+    -- Preset 4.33 (Step 1) bzw. 4.34 (Step 2) und baut den Verlauf 4.35
+    -- danach neu, damit die Aenderung SOFORT wirkt - auch auf eine gerade
+    -- laufende Gradient-Sequenz.
     --
     -- Bereiche: Step1 = 6960 + i, Step2 = 6980 + i (live frei ab 6955).
-    -- Appearance: es gibt KEINE "Color Gradient Step"-Appearances im Show
-    -- (geprueft). Die Elemente erben deshalb die Preset-Farbe, das reicht.
+    -- Appearance: die normalen Farb-Appearances + Active, damit man die
+    -- Farbe sieht statt den Namen zu lesen.
     do
       local function stepMacro(no, stepNo, i, label)
-        local target = (stepNo == GRAD_STEP1) and 'GradStep1' or 'GradStep2'
+        local base = (stepNo == GRAD_STEP1) and 6960 or 6980
+        local lines = {
+          -- NUR in das Step-Preset kopieren. 4.32 folgt automatisch.
+          string.format('Copy Preset 4.%d At Preset 4.%d /Overwrite', OFFSET[i] + 1, stepNo),
+        }
+        -- Anzeige: alle 14 dieser Reihe auf Normal, der gedrueckte auf Active
+        for j = 1, #COLORS do
+          lines[#lines + 1] = string.format('Assign Appearance %d At Macro %d',
+            COLORAPPEARANCE[j], base + j)
+        end
+        lines[#lines + 1] = string.format('Assign Appearance %d At Macro %d',
+          COLORACTIVE[i], base + i)
         writeMacro(no,
           string.format("GradStep%d %02d %s", (stepNo == GRAD_STEP1) and 1 or 2, i, label),
-          {
-            string.format('Copy Preset 4.%d At Preset 4.%d /Overwrite', OFFSET[i] + 1, stepNo),
-            string.format('Set Layout "%s"."%s_%d" Property CustomTextText "%s"',
-              LNAME, target, i, label),
-          })
+          lines)
       end
 
       for i = 1, #COLORS do
         stepMacro(6960 + i, GRAD_STEP1, i, COLORS[i])
         stepMacro(6980 + i, GRAD_STEP2, i, COLORS[i])
       end
+      -- Startzustand: alle Step-Buttons auf ihre Normal-Farbe, Auswahl
+      -- unbekannt. Ohne das haetten sie beim ersten Anzeigen keine Farbe.
       for i = 1, #COLORS do
-        Cmd(string.format('Set Layout "%s"."GradStep1_%d" Property CustomTextText ""', LNAME, i))
-        Cmd(string.format('Set Layout "%s"."GradStep2_%d" Property CustomTextText ""', LNAME, i))
+        Cmd(string.format('Assign Appearance %d At Macro %d', COLORAPPEARANCE[i], 6960 + i))
+        Cmd(string.format('Assign Appearance %d At Macro %d', COLORAPPEARANCE[i], 6980 + i))
       end
-      log("5.11b Gradient-Farben: Step1 6961-6974, Step2 6981-6994 (global)")
+      Y()
+      log("5.11b Gradient-Farben: Step1 6961-6974, Step2 6981-6994 (global, mit Active-Appearance)")
     end
 
     -- 5.11c Toggles XGroup 0/2 und XWings 0/2 (global, alle Reihen)
@@ -778,6 +841,7 @@ local function main()
           lines[#lines + 1] = string.format('Assign Appearance %d At Macro %d', otherApp, otherNo)
         end
         writeMacro(no, label, lines)
+        Cmd(string.format('Assign Appearance %d At Macro %d', appInactive, no))
       end
 
       toggleMacro(XGROUP_MAC[1], 'XGroup', 'None', 'XGroup 0',
@@ -807,7 +871,7 @@ local function main()
       if mode == 1 then     -- off
         lines[#lines + 1] = string.format('Off Sequence %d', GRADSEQ(r))
       elseif mode == 2 then -- statisch
-        lines[#lines + 1] = string.format('Assign Preset 4.35 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r))
+        lines[#lines + 1] = string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.*', GRAD_RESULT, GRADSEQ(r))
         lines[#lines + 1] = string.format('Go+ Sequence %d', GRADSEQ(r))
       else -- Phaser
         lines[#lines + 1] = string.format('Assign Preset 21.108 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r))
@@ -887,7 +951,7 @@ local function main()
           }
         elseif mode == 2 then
           body = {
-            string.format('Assign Preset 4.35 At Sequence %d Cue 1 Part 0.*', GRADSEQ(r)),
+            string.format('Assign Preset 4.%d At Sequence %d Cue 1 Part 0.*', GRAD_RESULT, GRADSEQ(r)),
             string.format('Go+ Sequence %d', GRADSEQ(r)),
             string.format('Set Layout "%s"."GradR%d" Property CustomTextText "GRAD"', LNAME, r),
           }
@@ -996,8 +1060,8 @@ local function main()
       -- bzw. 4.34 (Step 2); der Verlauf 4.35 wird daraus gebaut und gilt
       -- fuer ALLE Reihen.
       do
-        local steps = { { -60, 6960, "GradStep1", "Step 1" },
-                        { -120, 6980, "GradStep2", "Step 2" } }
+        local steps = { { -120, 6960, "GradStep1", "Step 1" },
+          { -180, 6980, "GradStep2", "Step 2" } }
         for _, st in ipairs(steps) do
           local y, x = st[1], -900
           push { name = st[3] .. "_lbl", text = st[4], w = 120, x = x, y = y }
@@ -1010,22 +1074,19 @@ local function main()
         end
       end
 
-      -- 6.28 Gradient-Optionen (y -180)
-      -- Formen Sin/Lin/Ramp direkt, Chase als Cue-Select auf Seq 2370,
-      -- dazu die Toggles XGroup 0/2 und XWings 0/2 (global, alle Reihen).
+      -- 6.28 Gradient-Optionen (y -240)
+      -- EIN Form-Button (Form) oeffnet das Goto-Menue mit Sin/Lin/Chase/Ramp.
+      -- Dazu die Toggles XGroup 0/2 und XWings 0/2 (global, alle Reihen).
       do
-        local y, x = -180, -900
+        local y, x = -240, -900
         push { name = "OptLbl", text = "Options", w = 120, x = x, y = y }
         x = x + 120
         local opts = {
-          { "Macro 6800", "FormSin",    "Sin",    50 },
-          { "Macro 6801", "FormLin",    "Lin",    50 },
-          { "Macro 6803", "FormRamp",   "Ramp",   50 },
-          { "Sequence " .. CHASE_SEQ, "FormChase", "Chase", 70 },
-          { "Macro " .. XGROUP_MAC[1], "XGrp0", "XGrp 0", 70 },
-          { "Macro " .. XGROUP_MAC[2], "XGrp2", "XGrp 2", 70 },
-          { "Macro " .. XWINGS_MAC[1], "XWng0", "Wing 0", 70 },
-          { "Macro " .. XWINGS_MAC[2], "XWng2", "Wing 2", 70 },
+          { "Sequence " .. CHASE_SEQ,  "FormChase", "Form",   70 },
+          { "Macro " .. XGROUP_MAC[1], "XGrp0",     "XGrp 0", 70 },
+          { "Macro " .. XGROUP_MAC[2], "XGrp2",     "XGrp 2", 70 },
+          { "Macro " .. XWINGS_MAC[1], "XWng0",     "Wing 0", 70 },
+          { "Macro " .. XWINGS_MAC[2], "XWng2",     "Wing 2", 70 },
         }
         for _, m in ipairs(opts) do
           push { obj = m[1], name = m[2], text = m[3], w = m[4], x = x, y = y,
@@ -1036,7 +1097,7 @@ local function main()
 
       -- 6.3 Modus-Zeile (y -240)
       do
-        local y, x = -240, -900
+        local y, x = -300, -900
         local row = {
           { "Macro 6700", "ModeStatic", "STATIC",   90 },
           { "Macro 6701", "ModePhaser", "PHASER",   90 },
@@ -1083,7 +1144,7 @@ local function main()
 
       -- 6.6 Settings (y -300)
       do
-        local y, x = -300, -900
+        local y, x = -300, -300
         push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 120, x = x, y = y,
           action = ACTION_GOPLUS }
         x = x + 120
