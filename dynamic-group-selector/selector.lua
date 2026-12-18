@@ -22,19 +22,52 @@ local SAVE_BEFORE  = false  -- true = SaveShow vor dem Lauf (in Session: fuer AL
 local TAG_PROPERTY = "TAGS" -- Objekt-Property mit den Tags ("Tags" probieren, falls leer)
 
 -- ✳️ KONFIGURATION (eine Tabelle pro Kategorie — keys koennen nicht verrutschen)
+--
+-- `layouts` = welche Layouts den Gruppennamen angezeigt bekommen.
+--   Ein String  -> Elementname wird aus `prefix` + laufender Nummer gebildet
+--   Eine Tabelle -> { layout=..., prefix=..., extra={...} } fuer Sonderfaelle
+-- Der Text geht in JEDES gelistete Layout. Die Assign-Befehle werden nur
+-- EINMAL geschrieben, weil die Gruppe an den Sequenzen haengt, nicht am Layout.
 local CATEGORIES   = {
   {
     tag       = "ColorPicker",
-    layout    = "Color",
-    prefix    = "ColSelect_",
+    -- Layout 2 "Color" und Layout 10 "Color Rows" zeigen denselben Picker
+    -- und benutzen DIESELBEN Selector-Sequenzen 2300-2305.
+    --
+    -- BEIDE Layouts haben die Elemente SelRow_1..6. Das ist geprueft:
+    --   Layout 2  .139-.144  SelRow_6..SelRow_1
+    --   Layout 10 .18/.35/.52/.69/.86/.103  SelRow_1..SelRow_6
+    -- Es gibt im ganzen Show KEIN Element namens ColSelect_*.
+    --
+    -- ACHTUNG Namenskollision: "Color" muss ein eindeutiger Layoutname sein.
+    -- Gab es zweimal (Layout 2 und 9), dann loest der Befehl auf das erste
+    -- auf und meldet am anderen "Illegal Object". Layout 9 heisst jetzt
+    -- "Color2", damit ist "Color" = Layout 2.
+    layouts   = {
+      { layout = "Color", prefix = "SelRow_" },
+      {
+        layout = "Color Rows",
+        prefix = "SelRow_",
+        -- extra  = {
+        --   -- Nach der Farbwahl ist der Gradient dieser Reihe aus: die
+        --   -- Farb-Buttons uebernehmen wieder die Kontrolle, das Feld zeigt "off".
+        --   -- (Der GradR-Text wird ausserdem von den Grad-Makros selbst gesetzt,
+        --   --  das hier ist nur die Absicherung fuer den Reihenwechsel.)
+        --   function(i) return ('Off Sequence %d'):format(10 + i) end,
+        --   function(i)
+        --     return ('Set Layout "Color Rows"."GradR%d" Property CustomTextText "off"'):format(i)
+        --   end,
+        -- },
+      },
+    },
     sequences = { 2300, 2301, 2302, 2303, 2304, 2305 },
     targets   = {
-      "Sequence 5005 Thru 5020",
-      "Sequence 5023 Thru 5038",
-      "Sequence 5041 Thru 5056",
-      "Sequence 5059 Thru 5074",
-      "Sequence 5077 Thru 5092",
-      "Sequence 5095 Thru 5110",
+      "Sequence 5005 Thru 5020, Sequence 11",
+      "Sequence 5023 Thru 5038, Sequence 12",
+      "Sequence 5041 Thru 5056, Sequence 13",
+      "Sequence 5059 Thru 5074, Sequence 14",
+      "Sequence 5077 Thru 5092, Sequence 15",
+      "Sequence 5095 Thru 5110, Sequence 16",
     },
   },
   {
@@ -44,6 +77,21 @@ local CATEGORIES   = {
     sequences = { 2370 },
     targets   = { "Sequence ColPhaser1FX" },
   },
+  --
+  -- Layout 10 "Color Rows" steht in der Kategorie oben mit drin (zweiter
+  -- Eintrag in `layouts`). Es benutzt DIESELBEN Selector-Sequenzen 2300-2305
+  -- wie Layout 2 "Color", weil beide dasselbe tun: die getaggte Gruppe auf
+  -- die Farbsequenzen der Reihe legen. Unterschied ist nur die Beschriftung
+  -- (ColSelect_<n> vs. SelRow_<n>) und die `extra`-Befehle, die Layout 10
+  -- zusaetzlich Gradient/Rainbow/Phaser der Reihe ausmachen.
+  --
+  -- FOLGE: hier KEINE zweite ColorPicker-Kategorie mehr anlegen. Der
+  -- Preflight wertet dieselbe Sequenznummer in zwei Kategorien als Fehler
+  -- und bricht den ganzen Lauf ab.
+  --
+  -- Reihen 7 und 8 gibt es in Layout 10 nicht mehr (sechs Reihen). Die
+  -- frueheren Sequenzen 2310-2317 werden nicht mehr beschrieben; die
+  -- Farbsequenz-Bloecke 5113-5130 und 5131-5148 bleiben unbenutzt stehen.
   {
     tag       = "Movement",
     layout    = "Movement",
@@ -98,12 +146,16 @@ end
 
 --- Tags-String in ein Set wandeln; exakter, case-insensitiver Vergleich.
 --- MA3-Format: "ColorPicker:0,Dimmer:0" — der :N-Suffix (Assign-Mode) wird abgeschnitten.
+-- ACHTUNG: Der MA3-Lua-Compiler behandelt for-Schleifenvariablen als const.
+-- Eine Zuweisung an die Schleifenvariable (z.B. "token = ...") ist ein
+-- Syntaxfehler und laesst das ganze Plugin auf SYNTAXERROR stehen.
+-- Deshalb wird hier in eine eigene lokale Variable kopiert.
 local function splitTags(tagString)
   local set = {}
   for token in string.gmatch(tagString or "", "[^,]+") do
-    token = token:gsub("^%s+", ""):gsub("%s+$", "") -- trimmen
-    token = token:gsub(":.*$", ""):gsub("%s+$", "") -- ":0"-Suffix abschneiden
-    if token ~= "" then set[string.lower(token)] = true end
+    local clean = token:gsub("^%s+", ""):gsub("%s+$", "") -- trimmen
+    clean = clean:gsub(":.*$", ""):gsub("%s+$", "")       -- ":0"-Suffix abschneiden
+    if clean ~= "" then set[string.lower(clean)] = true end
   end
   return set
 end
@@ -137,17 +189,87 @@ local function scanGroups()
   return groups
 end
 
+--- Zwei Schreibweisen erlaubt:
+---   layout="X", prefix="Y"                        (Original, ein Layout)
+---   layouts={ {layout="X", prefix="Y"}, ... }       (mehrere Layouts)
+--- Intern immer als Liste behandeln.
+local function layoutListGlobal(cat)
+  if cat.layouts then return cat.layouts end
+  if cat.layout and cat.prefix then
+    return { { layout = cat.layout, prefix = cat.prefix } }
+  end
+  return {}
+end
+
 --- Konfiguration + Matches pruefen, BEVOR irgendetwas an der Show geaendert wird.
 local function preflight(categories)
   local problems = 0
   local totalMatches = 0
   local seenSequences = {}
-  local requiredFields = { "tag", "layout", "prefix", "sequences", "targets", "groups" }
+  local requiredFields = { "tag", "sequences", "targets", "groups" }
+
+  -- Layoutnamen muessen eindeutig sein. Zwei Layouts mit demselben Namen
+  -- machen jeden Befehl "Set Layout <Name>.<Element>" zur Glueckssache: das
+  -- Pult nimmt das erste und meldet am anderen "Illegal Object".
+  -- Live aufgetreten 2026-12-18: Layout 2 und 9 hiessen beide "Color".
+  do
+    local pools = DataPool() and DataPool().Layouts
+    if pools then
+      local byName = {}
+      local okC, cnt = pcall(function() return pools:MaxCount() end)
+      if okC and type(cnt) == "number" then
+        for n = 1, cnt do
+          local okL, l = pcall(function() return pools[n] end)
+          if okL and l then
+            local okN, nm = pcall(function() return l:Get('NAME') end)
+            if okN and type(nm) == "string" and nm ~= "" then
+              byName[nm] = byName[nm] or {}
+              byName[nm][#byName[nm] + 1] = n
+            end
+          end
+        end
+      end
+      for _, cat in ipairs(categories) do
+        for _, lay in ipairs(layoutListGlobal(cat)) do
+          local hits = byName[lay.layout]
+          if hits and #hits > 1 then
+            local list = {}
+            for _, n in ipairs(hits) do list[#list + 1] = tostring(n) end
+            Printf("❌ Layoutname '%s' ist nicht eindeutig (Nummern %s).",
+              tostring(lay.layout), table.concat(list, ", "))
+            Printf("   'Set Layout %s.<Element>' trifft dann nur das erste davon.",
+              tostring(lay.layout))
+            Printf("   Eines umbenennen, dann Plugin neu starten.")
+            problems = problems + 1
+          elseif not hits then
+            Printf("⚠️ Layout '%s' existiert nicht (Kategorie %s).",
+              tostring(lay.layout), tostring(cat.tag))
+          end
+        end
+      end
+    end
+  end
 
   for _, cat in ipairs(categories) do
     for _, field in ipairs(requiredFields) do
       if cat[field] == nil then
         Printf("❌ Kategorie '%s': Feld '%s' fehlt in der Konfiguration.", tostring(cat.tag), field)
+        problems = problems + 1
+      end
+    end
+    local lays = layoutListGlobal(cat)
+    if #lays == 0 then
+      Printf("❌ Kategorie '%s': kein Layout konfiguriert (weder layout+prefix noch layouts[]).",
+        tostring(cat.tag))
+      problems = problems + 1
+    end
+    for n, lay in ipairs(lays) do
+      if not lay.layout then
+        Printf("❌ Kategorie '%s': Layout-Eintrag %d ohne layout.", tostring(cat.tag), n)
+        problems = problems + 1
+      end
+      if not lay.prefix then
+        Printf("❌ Kategorie '%s': Layout %s ohne prefix.", tostring(cat.tag), tostring(lay.layout))
         problems = problems + 1
       end
     end
@@ -172,7 +294,6 @@ local function preflight(categories)
       end
       seenSequences[seqID] = cat.tag
     end
-
     totalMatches = totalMatches + #cat.groups
     if #cat.groups == 0 then
       Printf("⚠️ Keine Gruppen mit Tag '%s' gefunden — Cues dieser Kategorie bleiben leer.", cat.tag)
@@ -216,7 +337,8 @@ local function main()
 
   -- 3) Sequences neu aufbauen
   for _, cat in ipairs(CATEGORIES) do
-    Printf("\n🔧 Kategorie '%s' (%d Sequences, %d Gruppen)", cat.tag, #cat.sequences, #cat.groups)
+    Printf("\n🔧 Kategorie '%s' (%d Sequences, %d Gruppen, %d Layout(s))",
+      cat.tag, #cat.sequences, #cat.groups, #layoutListGlobal(cat))
 
     for i, seqID in ipairs(cat.sequences) do
       local seqObj = ObjectList("Sequence " .. seqID)[1]
@@ -233,16 +355,42 @@ local function main()
 
         local target = cat.targets[i]
         if target then
-          local cmd1 = ("Assign Group %d At %s Cue 1 Part 0.*"):format(groupInfo.index, target)
-          local cmd2 = ('Set Layout %s.%s%d Property CustomTextText "%s"')
-              :format(cat.layout, cat.prefix, i, name)
-          Exec(("Set Sequence %d Cue %d Property 'command' '%s; %s'"):format(seqID, j, cmd1, cmd2))
+          -- Ein Target kann mehrere Adressen tragen ("Sequence A, B, C").
+          -- Fuer jede wird ein eigenes Assign erzeugt.
+          local assigns = {}
+          for part in string.gmatch(target, "[^,]+") do
+            local clean = part:gsub("^%s+", ""):gsub("%s+$", "")
+            if clean ~= "" then
+              assigns[#assigns + 1] = ("Assign Group %d At %s Cue 1 Part 0.*")
+                  :format(groupInfo.index, clean)
+            end
+          end
+          -- Pro Layout: nur der CustomText plus dessen `extra`-Befehle.
+          -- Die Assigns oben gelten fuer alle Layouts gemeinsam.
+          --
+          -- WICHTIG: Layoutname UND Elementname in Anfuehrungszeichen.
+          -- Live aufgetreten 2026-12-18: "Color Rows" hat ein Leerzeichen.
+          -- Ohne Quotes wird der Befehl nicht als Layout-Adresse erkannt,
+          -- laeuft fehlerfrei durch und aendert NICHTS (kein Fehler!).
+          -- Mit Quotes geht es in beiden Layouts ("Color" und "Color Rows").
+          for _, lay in ipairs(layoutListGlobal(cat)) do
+            assigns[#assigns + 1] =
+                ('Set Layout "%s"."%s%d" Property CustomTextText "%s"')
+                :format(lay.layout, lay.prefix, i, name)
+            if lay.extra then
+              for _, fn in ipairs(lay.extra) do
+                assigns[#assigns + 1] = fn(i)
+              end
+            end
+          end
+          Exec(("Set Sequence %d Cue %d Property 'command' '%s'")
+            :format(seqID, j, table.concat(assigns, "; ")))
         else
           DPrint("  ⚠️ Kein Target fuer %s Sequence %d", cat.tag, seqID)
         end
       end
 
-      Exec(('Label Sequence %d "%s%d"'):format(seqID, cat.prefix, i))
+      Exec(('Label Sequence %d "%s%d"'):format(seqID, layoutListGlobal(cat)[1].prefix, i))
     end
   end
 
