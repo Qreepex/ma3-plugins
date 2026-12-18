@@ -683,14 +683,23 @@ local function main()
         lines[#lines + 1] = string.format('SetUserVariable "M%d" "%d"', n, 6928 + n - 1)
       end
       writeMacro(6690, "STORE", lines)
-      log("   STORE (6690): 8 Slots auf Store")
+      Cmd('Assign Appearance 30 At Macro 6690'); Y()
+      log("   STORE (6690): 8 Slots auf Store, Appearance 30")
     end
 
     -- 5.7 Slot-Buttons 6670-6677 (je 1 Zeile)
-    for n = 1, 8 do
+    -- Nur Slot 1-6 sind in Benutzung und bekommen eine Appearance.
+    -- Slot 7 und 8 werden geloescht - Store/Recall arbeitet weiter mit 8,
+    -- die Makros 6676/6677 gibt es aber nicht mehr.
+    local SLOT_APP = { 5070, 5071, 5072, 5073, 5074, 5075 }
+    for n = 1, 6 do
       writeMacro(6670 + n - 1, "Slot " .. n, { string.format('Macro $M%d', n) })
+      Cmd(string.format('Assign Appearance %d At Macro %d', SLOT_APP[n], 6670 + n - 1)); Y()
     end
-    log("5.7 Slot-Buttons 6670-6677: 8 x 1 Zeile")
+    for n = 7, 8 do
+      Cmd(string.format('Delete Macro %d /nc', 6670 + n - 1)); Y()
+    end
+    log("5.7 Slot-Buttons 6670-6675: 6 x 1 Zeile, Appearance 5070-5075; 6676/6677 geloescht")
 
     -- 5.8 Slot Recall 6920-6927
     --     Farbe und Rainbow sind SEQUENZNUMMERN -> direkt "Go+ Sequence $var".
@@ -724,15 +733,16 @@ local function main()
 
     -- 5.10 Modus global: STATIC / PHASER / OFF
     --
-    -- Diese drei Buttons machen NUR eines: den Speed in den 6 Gradient-
-    -- MAtricks setzen (Bens Vorgabe). Kein Go, kein Off, keine Recipe-
-    -- Aenderung.
+    -- Diese Buttons machen NUR eines: den Speed in den 6 Gradient-
+    -- MAtricks setzen (Bens Vorgabe).
     --   STATIC -> SpeedfromX/ToX = 0                    (Verlauf steht)
     --   PHASER -> SpeedfromX/ToX = None + Speedmaster   (Master 3.8 gibt Speed)
-    --   OFF    -> SpeedfromX/ToX = 0 + Master leer
     --
-    -- WICHTIG: der Speedmaster greift NUR, wenn SpeedfromX auf "None" steht.
-    -- Mit einem festen Wert (auch 0) blockiert das den Master - live geprueft.
+    -- Appearance kommt an den MAKRO (Element erbt):
+    --   STATIC  inaktiv 5240 / aktiv 5239
+    --   PHASER  inaktiv 5246 / aktiv 5245
+    -- Aktiv heisst: der Button wurde gedrueckt -> der jeweils andere ist
+    -- inaktiv. Der Pult setzt das ueber die zwei Zustaende im Makro selbst.
     do
       local lines = {}
       for r = 1, ROWS do
@@ -740,6 +750,9 @@ local function main()
         lines[#lines + 1] = string.format('Set MAtricks %d "SpeedfromX" "0"', GRADMAT(r))
         lines[#lines + 1] = string.format('Set MAtricks %d "SpeedtoX" "0"', GRADMAT(r))
       end
+      -- STATIC: gedrueckt -> aktiv 5239, der andere (PHASER) inaktiv 5246
+      lines[#lines + 1] = 'Assign Appearance 5239 At Macro 6700'
+      lines[#lines + 1] = 'Assign Appearance 5246 At Macro 6701'
       writeMacro(6700, "Mode Static", lines)
 
       lines = {}
@@ -751,8 +764,17 @@ local function main()
         lines[#lines + 1] = string.format('Set MAtricks %d "SpeedfromX" "None"', GRADMAT(r))
         lines[#lines + 1] = string.format('Set MAtricks %d "SpeedtoX" "None"', GRADMAT(r))
       end
+      -- PHASER: gedrueckt -> aktiv 5245, der andere (STATIC) inaktiv 5240
+      lines[#lines + 1] = 'Assign Appearance 5245 At Macro 6701'
+      lines[#lines + 1] = 'Assign Appearance 5240 At Macro 6700'
       writeMacro(6701, "Mode Phaser", lines)
+      -- Startzustand: beide inaktiv
+      Cmd('Assign Appearance 5240 At Macro 6700'); Y()
+      Cmd('Assign Appearance 5246 At Macro 6701'); Y()
+      log("5.10 Modus 6700/6701: Speed + Appearance (STATIC 5240/5239, PHASER 5246/5245)")
     end
+
+    -- 5.11 Form global
     -- EIN Button (FormChase) oeffnet ein GOTO-MENUE auf Sequence 2370.
     -- Vier Cues: Sin / Lin / Chase / Ramp.
     --
@@ -1067,8 +1089,8 @@ local function main()
         push { obj = "Macro 6883", name = "RBAll", text = "", w = 50, x = x, y = y,
           action = ACTION_GOPLUS, hideName = true }
         x = x + 50
-        push { obj = "Macro 6880", name = "GradAll", text = "Grad", w = 50, x = x, y = y,
-          action = ACTION_GOPLUS }
+        push { obj = "Macro 6880", name = "GradAll", text = "", w = 50, x = x, y = y,
+          action = ACTION_GOPLUS, hideName = true }
       end
 
       -- 6.2 Acht Reihen (y 200 .. -150)
@@ -1116,14 +1138,16 @@ local function main()
       -- EIN Form-Button (Form) oeffnet das Goto-Menue mit Sin/Lin/Chase/Ramp.
       -- Dazu die Toggles XGroup 0/2 und XWings 0/2 (global, alle Reihen).
       do
-        local y, x = -110, -110
+        local y, x = -110, -100
         local opts = {
           -- { "Sequence " .. CHASE_SEQ,  "FormChase", "Form",   50 },
-          { "Macro " .. XGROUP_MAC[1], "XGrp0", "XGrp 0", 50 },
-          { "Macro " .. XGROUP_MAC[2], "XGrp2", "XGrp 2", 50 },
-          { "Macro " .. XWINGS_MAC[1], "XWng0", "Wing 0", 50 },
-          { "Macro " .. XWINGS_MAC[2], "XWng2", "Wing 2", 50 },
+          { "Macro " .. XGROUP_MAC[1], "XGrp0", "", 50 },
+          { "Macro " .. XGROUP_MAC[2], "XGrp2", "", 50 },
+          { "Macro " .. XWINGS_MAC[1], "XWng0", "", 50 },
+          { "Macro " .. XWINGS_MAC[2], "XWng2", "", 50 },
         }
+        push { name = "LblXGroup", text = "XGroup", w = 50, x = x, y = y }
+        x = x + 50
         for _i, m in ipairs(opts) do
           local mac = {
             obj = m[1],
@@ -1132,7 +1156,8 @@ local function main()
             w = m[4],
             x = x,
             y = y,
-            action = ACTION_GOPLUS
+            action = ACTION_GOPLUS,
+            hideName = true
           }
           if m[2]:match('^Form') then mac.action = ACTION_GOTO end
           push(mac)
@@ -1140,6 +1165,8 @@ local function main()
           if _i == 2 then
             y = y - 50
             x = -110
+            push { name = "LblXWings", text = "XWings", w = 50, x = x, y = y }
+            x = x + 50
           end
         end
       end
@@ -1148,20 +1175,20 @@ local function main()
       do
         local y, x = -110, -900
         local row = {
-          { "Macro 6700", "ModeStatic", "STATIC", 50 },
-          { "Macro 6701", "ModePhaser", "PHASER", 50 },
+          { "Macro 6700", "ModeStatic", "", 50 },
+          { "Macro 6701", "ModePhaser", "", 50 },
         }
         for _, m in ipairs(row) do
-          push { obj = m[1], name = m[2], text = m[3], w = m[4], x = x, y = y, action = ACTION_GOPLUS }
+          push { obj = m[1], name = m[2], text = m[3], w = m[4], x = x, y = y, action = ACTION_GOPLUS, hideName = true }
           y = y - m[4]
         end
       end
 
       -- 6.4 Fade rechts (y 200)
       do
-        local y, x = 260, 50
+        local y, x = 260, 60
         push { name = "LblFade", text = "Fade", w = 50, x = x, y = y }
-        y = y - 50
+        y = y - 60
         for k = 0, 2 do
           -- KEINE Appearance am Element. Das Element erbt vom Makro, und der
           -- Makro setzt selbst die inaktive bzw. aktive Fade-Appearance
@@ -1178,9 +1205,9 @@ local function main()
 
       -- 6.5 Delay rechts (y 140 / 80)
       do
-        local y, x = 260, 100
+        local y, x = 260, 110
         push { name = "LblDelay", text = "Delay", w = 50, x = x, y = y }
-        y = y - 50
+        y = y - 60
         for k = 0, 2 do
           push { obj = "Macro " .. (6650 + k), name = "XDelay" .. k, text = "", w = 50, x = x, y = y,
             hideName = true, action = ACTION_GOPLUS }
@@ -1195,12 +1222,13 @@ local function main()
       -- 6.6 Settings (y -300)
       do
         local y, x = 260, 0
-        push { obj = "Macro 6690", name = "StoreBtn", text = "STORE", w = 50, x = x, y = y,
-          action = ACTION_GOPLUS }
-        y = y - 50
-        for n = 1, 8 do
-          push { obj = "Macro " .. (6670 + n - 1), name = "SlotBtn" .. n, text = "Slot " .. n,
-            w = 50, x = x, y = y, action = ACTION_GOPLUS }
+        push { obj = "Macro 6690", name = "StoreBtn", text = "", w = 50, x = x, y = y,
+          action = ACTION_GOPLUS, hideName = true }
+        y = y - 60
+        -- Nur Slot 1-6: 6676/6677 (Slot 7/8) werden nicht mehr angelegt.
+        for n = 1, 6 do
+          push { obj = "Macro " .. (6670 + n - 1), name = "SlotBtn" .. n, text = "",
+            w = 50, x = x, y = y, action = ACTION_GOPLUS, hideName = true }
           y = y - 50
         end
       end
